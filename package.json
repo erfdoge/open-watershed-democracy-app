@@ -1,0 +1,15 @@
+{
+  "name": "open-watershed",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "stop": "node scripts/stop.mjs",
+    "test": "node app/scripts/proof.mjs",
+    "types": "npm --prefix app run types",
+    "database": "node scripts/deploy.mjs database",
+    "secrets": "node scripts/deploy.mjs secrets",
+    "deploy": "node scripts/deploy.mjs"
+  }
+}

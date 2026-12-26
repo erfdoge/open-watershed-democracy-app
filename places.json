@@ -1,0 +1,6 @@
+{
+  "contact": "hello@example.org",
+  "local": { "site": "http://openwatershed.localhost:8787", "app": "http://app.openwatershed.localhost:8788", "standins": "http://127.0.0.1:8790" },
+  "testing": { "site": "https://testing.example.org", "app": "https://testing-app.example.org" },
+  "real": { "site": "https://example.org", "app": "https://app.example.org" }
+}

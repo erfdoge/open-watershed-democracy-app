@@ -1,0 +1,37 @@
+// One feed for every place: Global, Watershed, a tribe at any level, Following. Newest first, always, and the page never jumps.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { W } from './words';
+import { ask, signal, unsure, type Refused } from './api';
+import { load, peek, put, useKept, useOutbox, outbox, sendOne, whenSent, isSending, type Waiting } from './store';
+import { Nm, Btn, Icon, IconBtn, Scroll, Shape, Trouble, Off, Say, Face, menu } from './ui';
+import { useMe } from './store';
+import { Card, seen, type Post } from './posts';
+import { path } from './nav';
+export type Place = { kind: 'g' | 'w' | 't' | 'f'; id?: string }; type Page = { posts: Post[]; more: boolean };
+const feedKey = (p: Place, top = '') => `feed:${p.kind}${p.id ? ':' + p.id : ''}${top ? '/' + top : ''}`;
+const last = (l: Post[], top?: string) => { const p = l[l.length - 1]; return { at: p.at, id: p.id, ...(top ? { score: p.score } : {}) }; };
+/** Puts a post someone just wrote on top of every feed it went to. */
+const fresh = new Set<(p: Post) => void>(); export const justPosted = (p: Post) => { seen([p]); for (const x of p.places) { const k = feedKey({ kind: x.kind, id: x.kind === 't' ? x.id : undefined }), old = peek<Page>(k); if (old && !old.posts.some((y) => y.id === p.id)) put(k, { ...old, posts: [p, ...old.posts] }); } fresh.forEach((f) => f(p)); };
+
+export function Feed({ place, top, on, cards, quiet }: { place: Place; top: string; on: boolean; cards?: ReactNode; quiet: ReactNode }) {
+  const key = feedKey(place, top), body = { kind: place.kind, ...(place.id ? { id: place.id } : {}), ...(top ? { top } : {}) }, [list, set] = useState<Post[] | null>(() => { const k = peek<Page>(key); return k ? seen(k.posts) : null; }), [more, setMore] = useState(!!peek<Page>(key)?.more), [no, fail] = useState<Refused | null>(null), [waiting, wait] = useState(false), box = useRef<HTMLDivElement>(null), busy = useRef(false), touched = useRef(false), live = useRef(true), ref = useRef(list); ref.current = list;
+  const newest = useRef(''), mark = (l: Post[]) => { newest.current = l.find((p) => !p.mine)?.at || l[0]?.at || newest.current || new Date(0).toISOString(); };
+  const pull = async (force: boolean) => {
+    try { const r = await load<Page>(key, () => ask('feed', body)); if (!live.current) return; fail(null); const had = ref.current;
+      if (!had || force || (!touched.current && (box.current?.scrollTop || 0) < 8)) { set(seen(r.posts)); setMore(r.more); mark(r.posts); wait(false); if (force) box.current?.scrollTo({ top: 0 }); }
+      else { seen(r.posts); const first = had[0]; if (r.posts.some((p) => !had.some((h) => h.id === p.id) && (!first || p.at > first.at))) wait(true); }
+      if (place.kind === 'f') void ask('seen_place', { place: 'f' }).then(() => { const m = peek('me'); if (m?.following) put('me', { ...m, following: false }); }, () => {});
+    } catch (e: any) { if (live.current) { if (!ref.current || !unsure(e)) fail(e); } }
+  };
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  useEffect(() => { const add = (p: Post) => { if (p.places.some((x) => x.kind === place.kind && (x.kind !== 't' || x.id === place.id)) && !top) { set((l) => [p, ...(l || []).filter((x) => x.id !== p.id)]); box.current?.scrollTo({ top: 0 }); } }, again = () => void pull(true); fresh.add(add); addEventListener('wd-fresh', again); return () => { fresh.delete(add); removeEventListener('wd-fresh', again); }; }, [key]);
+  const was = useRef(0); useEffect(() => { if (!on) return; if (Date.now() - was.current > 20000) { was.current = Date.now(); void pull(false); } const t = setInterval(async () => { if (document.hidden || signal.off() || top || !ref.current || waiting || path() !== '/') return; try { if ((await ask('feed_new', { kind: place.kind, ...(place.id ? { id: place.id } : {}), since: newest.current || ref.current[0]?.at || new Date(0).toISOString() })).new) wait(true); } catch { /* next time */ } }, 45000); const up = () => { if (path() === '/') { waiting ? void pull(true) : box.current?.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } }; const seenAgain = () => { if (!document.hidden && Date.now() - was.current > 60000) { was.current = Date.now(); void pull(false); } }, un = signal.watch(() => { if (!signal.off()) void pull(false); }); addEventListener('wd-again', up); document.addEventListener('visibilitychange', seenAgain); return () => { clearInterval(t); un(); removeEventListener('wd-again', up); document.removeEventListener('visibilitychange', seenAgain); }; }, [on, key, waiting]);
+  const next = async () => { const l = ref.current; if (busy.current || !more || !l?.length) return; busy.current = true; try { const r = await ask<Page>('feed', { ...body, after: last(l, top) }); if (live.current) { seen(r.posts); set([...l, ...r.posts.filter((p) => !l.some((x) => x.id === p.id))]); setMore(r.more); } } catch (e: any) { if (!unsure(e)) setMore(false); } finally { busy.current = false; } };
+  const mine = useOutbox().filter((w) => w.name === 'post' && w.body.places.some((x: any) => x.kind === place.kind && (x.kind !== 't' || x.id === place.id))), pinned = useKept<{ next: Post | null }>(`next:${place.kind}${place.id ? ':' + place.id : ''}`)?.next?.id, shown = (list || []).filter((p) => !p.gone && (top || place.kind === 'g' || place.kind === 'f' || p.id !== pinned));
+  useEffect(() => { for (const w of mine) whenSent(w.nonce, (r) => justPosted(r.post)); }, [mine.length]);
+  return <><Off /><div className="grow" style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0 }}>{waiting && <button type="button" className="newer" onClick={() => void pull(true)}><Icon n="send" s={18} w={2} />{W.feed.fresh}</button>}
+    <Scroll r={box} onEnd={more ? next : undefined} foot={shown.length > 4 && !more ? <p className="dim center" style={{ padding: 22 }}>{W.feed.end}</p> : undefined}><div className="feed" onPointerDown={() => { touched.current = true; }}>{!top && cards}{!top && mine.map((w) => <Pending key={w.nonce} w={w} />)}{!list ? no ? <Trouble e={no} again={() => { fail(null); void pull(true); }} /> : <Shape /> : shown.map((p) => <Card key={p.id} p={p} here={place} />)}</div>{list && !shown.length && !mine.length && !pinned && (top ? <p className="dim center" style={{ padding: 40 }}>{W.feed.quietTop}</p> : quiet)}</Scroll></div></>;
+}
+/** Something written with no signal. It waits here in plain sight, and is sent once. */
+function Pending({ w }: { w: Waiting }) { const m = useMe(); return <article className="post" style={{ opacity: 0.8 }}><div className="by"><span className="who" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}><Face e={m.emoji} /><span><strong><Nm>{m.name}</Nm></strong><span style={{ color: w.no ? 'var(--bad)' : undefined }}>{w.no ? W.no(w.no) : W.feed.waiting}</span></span></span><IconBtn n="dots" label={W.more} onClick={() => menu([{ t: W.again, n: 'send', do: () => { outbox.mark(w.nonce); if (!isSending(w.nonce)) void sendOne(w).catch((e: Refused) => outbox.mark(w.nonce, e.code)); } }, { t: W.copy, do: () => void navigator.clipboard?.writeText(w.body.text) }, { t: W.del, n: 'x', bad: true, do: () => outbox.remove(w.nonce) }])} /></div><p className="text" style={{ marginBottom: 10 }}><Say t={w.body.text} /></p></article>; }
+export { Btn };

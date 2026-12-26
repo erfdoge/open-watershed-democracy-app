@@ -1,0 +1,14 @@
+// The map goes to R2 in pieces, because Cloudflare's tool takes at most 315 MB at a time. Read back, it must be the same map, also where a square lies on the edge of two pieces.
+import { test, assert, ROOT, join, readFileSync } from './helper.mjs'; import { existsSync, statSync, openSync, readSync } from 'node:fs'; import { build } from 'esbuild'; import { PMTiles } from '../node_modules/pmtiles/dist/esm/index.js'; import { sendMap, PIECE } from '../scripts/send-map.mjs';
+const map = ['real', 'standin'].map((k) => join(ROOT, '.local/maps/out-' + k, 'watersheds.pmtiles')).find((f) => existsSync(f));
+test('cut into pieces and read through the server\'s own code, every square of the map is the same', async () => {
+  assert.ok(PIECE < 300e6, 'a piece fits through the tool'); const r = await build({ entryPoints: [join(ROOT, 'app/server/maps.ts')], bundle: true, format: 'esm', write: false, platform: 'neutral', mainFields: ['module', 'main'], external: ['cloudflare:workers'], logLevel: 'silent' });
+  const { openWorld } = await import('data:text/javascript;base64,' + Buffer.from(r.outputFiles[0].text).toString('base64')), store = new Map(), order = [];
+  const size = statSync(map).size, small = Math.ceil(size / 7.3), said = sendMap(map, (k, f) => { store.set(k, readFileSync(f)); order.push(k); }, small); assert.equal(order.at(-1), 'maps/now.json', 'the name of the new map goes last'); assert.equal(order.length, 9); assert.equal(said.size, size);
+  let crossed = 0; const bucket = { get: async (k, o) => { const b = store.get(k); if (!b) return null; if (!o) return { json: async () => JSON.parse(b.toString()) }; const { offset, length } = o.range; assert.ok(offset + length <= b.length, 'never past the end of a piece'); return { arrayBuffer: async () => new Uint8Array(b.subarray(offset, offset + length)).buffer }; } };
+  const mine = await openWorld(bucket), fd = openSync(map, 'r'), whole = new PMTiles({ getKey: () => 'x', getBytes: async (o, n) => { const b = Buffer.alloc(n), got = readSync(fd, b, 0, n, o); return { data: new Uint8Array(b.subarray(0, got)).buffer }; } });
+  // straight across every edge
+  for (let i = 1; i < 8; i++) { const at = i * small - 500, got = Buffer.from((await mine.source.getBytes(at, 1000)).data), want = Buffer.alloc(1000), n = readSync(fd, want, 0, 1000, at); assert.ok(got.equals(want.subarray(0, n)), 'edge ' + i); crossed++; }
+  let same = 0; for (let z = 0; z <= 5; z++) for (let x = 0; x < 2 ** z; x++) for (let y = 0; y < 2 ** z; y++) { const [a, b] = await Promise.all([mine.getZxy(z, x, y), whole.getZxy(z, x, y)]); assert.equal(!!a, !!b); if (a) { assert.ok(Buffer.from(a.data).equals(Buffer.from(b.data))); same++; } } assert.ok(same > 300 && crossed === 7, String(same));
+  await assert.rejects(openWorld({ get: async () => null }), /no map/);
+});

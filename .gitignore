@@ -1,0 +1,12 @@
+node_modules/
+.tools/
+.local/
+.wrangler/
+.dev.vars*
+.env*
+*.log
+dist/
+**/dist-*/
+**/.wrangler-*.json
+reports/
+.DS_Store
